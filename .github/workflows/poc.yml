@@ -1,0 +1,52 @@
+name: Browser OpenCode TUI PoC
+
+on:
+  push:
+    branches:
+      - poc/browser-opencode-tui
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-opencode-tui-poc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Clone upstream
+        run: |
+          mkdir -p .upstream
+          git clone --depth 1 --branch dev https://github.com/anomalyco/opencode.git .upstream/opencode
+          git clone --depth 1 --branch main https://github.com/anomalyco/opentui.git .upstream/opentui
+          git -C .upstream/opencode rev-parse HEAD > .upstream/opencode.sha
+          git -C .upstream/opentui rev-parse HEAD > .upstream/opentui.sha
+      - name: Inventory
+        run: bun scripts/analyze-upstream.ts
+      - name: Package sources
+        run: |
+          tar -czf upstream.tgz \
+            .upstream/opencode.sha \
+            .upstream/opentui.sha \
+            .upstream/opencode/packages/tui \
+            .upstream/opencode/packages/sdk/js \
+            .upstream/opencode/packages/plugin \
+            .upstream/opencode/packages/core \
+            .upstream/opencode/packages/ui \
+            .upstream/opentui/packages/core \
+            .upstream/opentui/packages/solid \
+            artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream
+          path: upstream.tgz
+          if-no-files-found: error
+          retention-days: 7
