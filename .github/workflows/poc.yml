@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - poc/browser-opencode-tui
+    paths:
+      - '.bootstrap/**'
+      - '.github/workflows/poc.yml'
   workflow_dispatch:
 
 permissions:
@@ -14,39 +17,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  inventory:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - name: Clone upstream
+      - name: Reconstruct source
         run: |
-          mkdir -p .upstream
-          git clone --depth 1 --branch dev https://github.com/anomalyco/opencode.git .upstream/opencode
-          git clone --depth 1 --branch main https://github.com/anomalyco/opentui.git .upstream/opentui
-          git -C .upstream/opencode rev-parse HEAD > .upstream/opencode.sha
-          git -C .upstream/opentui rev-parse HEAD > .upstream/opentui.sha
-      - name: Inventory
-        run: bun scripts/analyze-upstream.ts
-      - name: Package sources
+          mkdir work
+          cat .bootstrap/chunk-* | base64 -d > /tmp/poc-source.tgz
+          tar -xzf /tmp/poc-source.tgz -C work
+          test "$(sha256sum /tmp/poc-source.tgz | cut -d' ' -f1)" = "af061b990c6d4e156fb9cd8ce53de0784e61bb7de54eda7b33fafddb2835b6a3"
+      - name: Install latest dependencies
+        working-directory: work
+        run: bun install
+      - name: Sync pinned OpenCode and OpenTUI sources
+        working-directory: work
+        run: bun run sync:upstream
+      - name: Typecheck
+        working-directory: work
+        run: bun run typecheck
+      - name: Production build
+        working-directory: work
+        run: bun run build
+      - name: Package build evidence
+        if: always()
         run: |
-          tar -czf upstream.tgz \
-            .upstream/opencode.sha \
-            .upstream/opentui.sha \
-            .upstream/opencode/packages/tui \
-            .upstream/opencode/packages/sdk/js \
-            .upstream/opencode/packages/plugin \
-            .upstream/opencode/packages/core \
-            .upstream/opencode/packages/ui \
-            .upstream/opentui/packages/core \
-            .upstream/opentui/packages/solid \
-            artifacts
+          tar -czf browser-opencode-tui-build.tgz \
+            work/package.json \
+            work/bun.lock \
+            work/README.md \
+            work/PROOF.md \
+            work/apps/web/dist \
+            work/apps/api/dist \
+            work/packages 2>/dev/null || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: upstream
-          path: upstream.tgz
-          if-no-files-found: error
+          name: browser-opencode-tui-build
+          path: browser-opencode-tui-build.tgz
+          if-no-files-found: warn
           retention-days: 7
